@@ -53,4 +53,9 @@ rm "$T/base/logs/"post-state-*; : > "$T/notified"
 export BRIEF_DRY_RUN=1; run 2 1500; unset BRIEF_DRY_RUN
 [ "$rc" = 0 ] && [ "$(wc -l < "$T/args")" -eq 1 ] && [ ! -s "$T/notified" ] || fail "dry run"
 grep -q 'DRY RUN' "$T/stdin" && [ -f "$T/base/data/dry-$(TZ=America/Toronto date +%F).md" ] || fail "no dry output"
+# What: a dry run whose sources step fails. Params: BRIEF_DRY_RUN=1, broken post-sources.py.
+# Expected: exit 1, no agent call at all (so no Slack alert), no notice.
+rm "$T/args"; : > "$T/notified"; echo 'raise SystemExit(1)' > "$T/base/post-sources.py"
+export BRIEF_DRY_RUN=1; run 2 0800; unset BRIEF_DRY_RUN
+[ "$rc" = 1 ] && [ ! -e "$T/args" ] && [ ! -s "$T/notified" ] || fail "dry failure alerted"
 echo PASS

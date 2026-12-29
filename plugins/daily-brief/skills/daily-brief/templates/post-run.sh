@@ -70,6 +70,7 @@ agent() {   # <model> <allowed-tools> <prompt-file>; prints the CLI's JSON
 
 fail() {   # <reason>
   echo "FAILED: $1"
+  [ -z "$DRY" ] || exit 1   # compose only: the alert below can post to Slack
   local_notice "Today's brief failed. See ~/daily-brief/logs."
   { echo "Post exactly this one line to Slack channel $BRIEF_POST_CHANNEL, after calling"
     echo "slack_list_channel_members on it with include_bots true and response_format ids_only."
