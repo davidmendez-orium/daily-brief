@@ -47,4 +47,10 @@ grep -q 'Daily brief failed today' "$T/stdin" || fail "no alert line"
 rm "$T/args"
 echo '{"ts":"1.000001","replies":1}' > "$T/base/logs/post-state-$(TZ=America/Toronto date +%F).json"
 run 2 0800; [ "$rc" = 0 ] && [ ! -e "$T/args" ] || fail "posted twice"
+# What: a dry run after the cut-off. Params: BRIEF_DRY_RUN=1, 15:00.
+# Expected: one agent call, no hook permission for sends, no notice.
+rm "$T/base/logs/"post-state-*; : > "$T/notified"
+export BRIEF_DRY_RUN=1; run 2 1500; unset BRIEF_DRY_RUN
+[ "$rc" = 0 ] && [ "$(wc -l < "$T/args")" -eq 1 ] && [ ! -s "$T/notified" ] || fail "dry run"
+grep -q 'DRY RUN' "$T/stdin" && [ -f "$T/base/data/dry-$(TZ=America/Toronto date +%F).md" ] || fail "no dry output"
 echo PASS

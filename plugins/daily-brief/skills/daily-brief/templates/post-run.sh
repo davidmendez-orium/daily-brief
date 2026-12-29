@@ -34,7 +34,8 @@ local_notice() {
 posted() { [ -f "$STATE" ] && jq -e '.ts and (.replies // 0) >= 1' "$STATE" >/dev/null; }
 posted && { echo "already posted today"; exit 0; }
 
-if [ "$((10#$NOW))" -gt "$((10#$LATEST))" ]; then
+DRY="${BRIEF_DRY_RUN:-}"   # compose only: no send, no cut-off, no alert
+if [ -z "$DRY" ] && [ "$((10#$NOW))" -gt "$((10#$LATEST))" ]; then
   echo "after $LATEST, not posting"
   local_notice "Not posted: the Mac was not available before the cut-off."
   exit 0
@@ -98,6 +99,16 @@ ERRORS="$(jq -r '.errors | join(",")' "$BASE/data/post-$TODAY.json")"
   echo "## DATA"
   cat "$BASE/data/post-$TODAY.json"
 } > "$WORK/prompt.md"
+
+if [ -n "$DRY" ]; then
+  printf '\n## DRY RUN\nDo not post. Answer with the channel message and the reply in full, then one line per tool that failed.\n' >> "$WORK/prompt.md"
+  echo '{}' > "$WORK/settings.json"   # no hook, so nothing can permit a send
+  BRIEF_GUARD_MODE=brief agent "${BRIEF_POST_MODEL:-sonnet}" "$READ_TOOLS" "$WORK/prompt.md" > "$WORK/out.json" || echo "agent exited non-zero"
+  jq -r '"\(.result)\n\ncost_usd: \(.total_cost_usd) turns: \(.num_turns) seconds: \((.duration_ms // 0) / 1000)"' \
+    "$WORK/out.json" > "$BASE/data/dry-$TODAY.md"
+  echo "dry run: $BASE/data/dry-$TODAY.md"
+  exit 0
+fi
 
 BRIEF_GUARD_MODE=brief BRIEF_GUARD_ERRORS="$ERRORS" \
   agent "${BRIEF_POST_MODEL:-sonnet}" "$READ_TOOLS" "$WORK/prompt.md" > "$WORK/out.json" || echo "agent exited non-zero"
