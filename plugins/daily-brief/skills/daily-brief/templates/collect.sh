@@ -104,6 +104,27 @@ if [ "${#REPO_EXCLUDES[@]}" -gt 0 ]; then
   REPOS=(${_kept[@]+"${_kept[@]}"})
 fi
 
+# ---- one repo per git store --------------------------------------------------
+# Every worktree shares its main checkout's history, so counting each one repeats
+# every commit once per worktree. Keep one path per store, the main checkout when
+# it is in the list (its .git is a directory).
+if [ -n "$REPO_ROOT" ] && [ "${#REPOS[@]}" -gt 0 ]; then
+  _uniq=()
+  while IFS= read -r _r; do _uniq+=("$_r"); done < <(
+    for _r in "${REPOS[@]}"; do
+      _d="$REPO_ROOT/$_r"; _rank=1; [ -d "$_d/.git" ] && _rank=0
+      _c="$(cd "$_d" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P || true)"
+      printf '%s\t%s\t%s\n' "$_rank" "${_c:-$_d}" "$_r"
+    done | LC_ALL=C sort | awk -F'\t' '!seen[$2]++ {print $3}' | LC_ALL=C sort
+  )
+  REPOS=(${_uniq[@]+"${_uniq[@]}"})
+fi
+
+# Large values go to jq as files: passed as arguments they exceed ARG_MAX (1 MB
+# on macOS) and the run dies with "Argument list too long".
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/brief.XXXXXX")"
+trap 'rm -r "$TMP"' EXIT
+
 mkdir -p "$DATA_DIR"
 
 # ---- portability shims -------------------------------------------------------
@@ -212,7 +233,8 @@ if [ -n "$REPO_ROOT" ]; then
   for r in ${REPOS[@]+"${REPOS[@]}"}; do
     [ -n "$r" ] || continue
     [ -e "$REPO_ROOT/$r/.git" ] && REPOS_SEEN=$((REPOS_SEEN + 1))
-    GIT_JSON="$(jq --arg k "$r" --argjson v "$(git_repo_json "$r")" '. + {($k): $v}' <<<"$GIT_JSON")"
+    git_repo_json "$r" > "$TMP/v.json"
+    GIT_JSON="$(jq --arg k "$r" --slurpfile v "$TMP/v.json" '. + {($k): $v[0]}' <<<"$GIT_JSON")"
   done
 fi
 
@@ -361,6 +383,9 @@ LOCAL_JSON="$(jq -n \
 
 # ---- assemble ----------------------------------------------------------------
 OUT="$DATA_DIR/$TODAY.json"
+printf '%s' "$GIT_JSON"  > "$TMP/git.json"
+printf '%s' "$SESS_JSON" > "$TMP/sess.json"
+printf '%s' "$WT_JSON"   > "$TMP/wt.json"
 jq -n \
   --arg gen "$(date '+%Y-%m-%d %H:%M %Z')" \
   --arg start "$START" --arg end "$TODAY" --arg label "$WINDOW_LABEL" \
@@ -368,19 +393,19 @@ jq -n \
   --argjson days "$DAYS_JSON" \
   --argjson identity "$IDENTITY_JSON" \
   --argjson local "$LOCAL_JSON" \
-  --argjson git "$GIT_JSON" \
+  --slurpfile git "$TMP/git.json" \
   --argjson week "$WEEK_JSON" \
-  --argjson sess "$SESS_JSON" \
-  --argjson wt "$WT_JSON" \
+  --slurpfile sess "$TMP/sess.json" \
+  --slurpfile wt "$TMP/wt.json" \
   '{
      generated_at: $gen,
      identity: $identity,
      local_capability: $local,
      window: { start: $start, end: $end, label: $label, is_monday: $mon, days: $days },
      week_recap: $week,
-     git: $git,
-     claude_sessions: $sess,
-     worktrees: $wt
+     git: $git[0],
+     claude_sessions: $sess[0],
+     worktrees: $wt[0]
    }' > "$OUT"
 
 echo "$OUT"
